@@ -1,47 +1,51 @@
 ---
 name: aicli-proxy
-description: 在海外代理服务器上安装 Codex、Claude Code、Antigravity CLI 和 magpie，把各工具的订阅分别通过不同端口（默认 Codex 3425、Claude Code 3426、Antigravity 3427）的 magpie 网关代理出来，生成授权链接，并把带访问 key 的 IP 和端口交付给使用者，让其他机器或客户端可以直接调用这些 CLI 的订阅。当用户要求把远程服务器上的 Codex、Claude Code、Antigravity 等编程 CLI 代理出来、开放 IP+端口、生成授权链接，或想通过 skill 直接代理到其他 Codex、Claude Code 时使用。
+description: Install Codex, Claude Code, Antigravity CLI and magpie on an overseas proxy server, expose each tool's subscription through its own magpie gateway port (by default Codex 3425, Claude Code 3426, Antigravity 3427), generate the login authorization links, verify the proxy APIs from outside, and deliver the IP, ports and access keys together with a plan for pointing the user's local Codex, Claude Code or Antigravity CLI at the proxy. Use this skill when the user wants to proxy Codex, Claude Code, Antigravity or other coding CLIs installed on a remote server, open an IP and port for them, get authorization links, connect local CLIs to such a proxy, or use a skill to proxy directly to another Codex or Claude Code.
 ---
 
-# aicli-proxy：通过 magpie 代理远程服务器上的 Codex、Claude Code 和 Antigravity CLI
+# aicli-proxy: proxy Codex, Claude Code and Antigravity CLI on a remote server through magpie
 
-## 目标
-在一台海外 Linux 服务器上安装或复用 Codex、Claude Code、Antigravity CLI，用 [yetone/magpie](https://github.com/yetone/magpie) 为每个工具启动一个独立的网关实例，各自监听不同端口并要求访问 key。最终交付每个工具的 `IP:端口`、接口路径、访问 key，以及仍需账号所有者完成的授权链接。
+## Goal
+On an overseas Linux server, install or reuse Codex, Claude Code and Antigravity CLI, and run one separate [yetone/magpie](https://github.com/yetone/magpie) gateway instance per tool, each on its own port and requiring an access key. Then verify each proxy API from outside the server and deliver each tool's `IP:port`, endpoint paths, access key, any authorization links still waiting for the account owner, and a plan for configuring the user's local CLIs to use the proxy.
 
-## 前置资源
-海外代理服务器 + Claude Code 或者 Codex，Antigravity 的号。
+## Risk warning: read before use
+Show this warning to the user and get their confirmation before installing anything or opening any port.
 
-具体来说需要：
-1. **海外代理服务器**：一台位于海外、用户拥有或已获授权管理的 Linux 服务器（建议 Ubuntu/Debian），能访问 OpenAI、Anthropic、Google 的服务；提供公网 IP 和 SSH 登录方式（SSH 私钥或用户指定的账号）。
-2. **Claude Code 或者 Codex 的号**：至少一个 Claude（claude.ai 订阅）或 ChatGPT（Codex）账号，用来登录对应 CLI。只提供其中一个时，只部署对应的工具和端口。
-3. **Antigravity 的号**：一个 Google 账号，用来登录 Antigravity CLI（`agy`）。用户不需要 Antigravity 时可以跳过。
-4. 能与账号所有者沟通：授权必须由账号所有者本人在浏览器中完成，授权码需要由所有者发回。
+- **Public exposure.** The gateways listen on a public IP. Anyone who can reach the port and has a valid key can send requests. Keep gateway-key authentication enabled, open only the ports you need, and restrict source IPs in the firewall or security group when possible.
+- **Quota consumption.** Every request made with a key is served by the logged-in subscription on the server. Anyone who obtains a key can use up that subscription's quota or trigger its rate limits. Give each client its own key, restrict each key to its tool's models, consider usage limits (`magpie gateway-key limit`), and rotate a key (`magpie gateway-key rotate <id>`) if it may have leaked.
+- **Secrets.** SSH private keys, subscription login credentials (for example `~/.codex/auth.json`), gateway keys and authorization codes must not leak. Do not put them in repositories, public documents, chat logs or shell history that others can read. Traffic over plain `http://` is not encrypted; prefer a VPN, an SSH tunnel or HTTPS in front of the gateway when the content is sensitive.
+- **Provider terms and account restrictions.** Use only the account owner's own subscriptions and follow each provider's terms. magpie's documentation notes that Google may suspend an Antigravity account it sees used from another agent, so use an Antigravity account you can afford to lose.
+- **Authorization by the account owner.** Login authorization must be completed by the account owner in their own browser. Never ask for account passwords.
+- **Authorized servers only.** Operate only on servers the user owns or is authorized to manage. Do not try to bypass SSH authentication.
+- **Limited resources.** A server with about 1 GB of memory may run short when several gateways and CLIs run at the same time.
+- **Local configuration changes.** Pointing a local Codex, Claude Code or Antigravity CLI at the proxy changes local configuration files or environment variables and can override existing local settings or logins. Back up existing configuration first, and change local configuration only with the user's authorization.
 
-开始前向用户确认：服务器地址、SSH 用户名（如已知）、私钥路径、要部署哪些工具、端口是否需要调整、云服务商安全组是否可以放行端口。缺少服务器或账号时，先说明缺什么，不要猜测。
+## Prerequisites
+An overseas proxy server + a Claude Code or Codex account, and an Antigravity account.
 
-## 安全要求（全程遵守）
-- 只在用户拥有或已获授权管理的服务器上操作。登录被拒绝时不要尝试绕过认证。
-- 对外开放的端口必须保持访问认证：远程请求必须带 gateway key。不要为了方便关闭认证。
-- 不要把 SSH 私钥、订阅登录凭据（如 `~/.codex/auth.json`）、gateway key 写入 skill、仓库、公开文档或提交记录。key 只通过用户指定的私密渠道交付。
-- 不要把授权码、带 state/challenge 的 OAuth 链接记录到仓库或日志文件中长期保存。
-- magpie 文档提醒：Google 可能会暂停被其他 agent 调用的 Antigravity 账号，建议使用即使被封也能接受的账号，并在交付时告知用户。
-- 遵守各服务商的使用条款，只使用账号本人的订阅。
+Specifically:
+1. **Overseas proxy server**: a Linux server located overseas (Ubuntu/Debian recommended) that the user owns or is authorized to manage and that can reach OpenAI, Anthropic and Google services; a public IP and an SSH login method (an SSH private key or an account named by the user).
+2. **A Claude Code or Codex account**: at least one Claude (claude.ai subscription) or ChatGPT (Codex) account to log in to the corresponding CLI. If only one is provided, deploy only that tool and its port.
+3. **An Antigravity account**: a Google account used to log in to Antigravity CLI (`agy`). Skip it if the user does not need Antigravity.
+4. A way to communicate with the account owner: authorization must be completed by the account owner in a browser, and authorization codes must be sent back by the owner.
 
-## 1. 登录服务器
-1. 使用用户提供的 SSH 私钥，先设置权限：
+Before starting, confirm with the user: the server address, the SSH username (if known), the private key path, which tools to deploy, whether the ports need to change, and whether the cloud security group can be opened for those ports. If the server or accounts are missing, say what is missing; do not guess.
+
+## 1. Log in to the server
+1. Use the SSH private key provided by the user, and set its permissions first:
    ```bash
-   chmod 600 <私钥路径>
-   ssh-keygen -lf <私钥路径>      # 查看指纹，便于用户核对公钥
+   chmod 600 <private-key-path>
+   ssh-keygen -lf <private-key-path>      # show the fingerprint so the user can check the public key
    ```
-2. 按顺序尝试用户给出的用户名；未给出时先试用户常用账号，再试 `root`：
+2. Try the usernames given by the user in order; if none is given, try the user's usual account first, then `root`:
    ```bash
-   ssh -i <私钥路径> -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 <用户>@<服务器IP> 'whoami; id'
+   ssh -i <private-key-path> -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 <user>@<server-ip> 'whoami; id'
    ```
-3. 记录哪个用户可以登录、是否有 sudo。服务器拒绝某个用户并提示改用另一个用户时，按提示换用户。
-4. 所有用户都返回 `Permission denied (publickey)` 时，停止并告诉用户：这把私钥未被该服务器授权，可以把对应公钥（`<私钥路径>.pub`）加入服务器上某个用户的 `~/.ssh/authorized_keys`，或提供其他登录方式。给出公钥指纹即可，不要输出私钥内容。
-5. 22 端口不通时，检查地址、端口和安全组。
+3. Record which user can log in and whether that user has sudo. If the server rejects one user and tells you to use another, follow the hint.
+4. If every user gets `Permission denied (publickey)`, stop and tell the user: this private key is not authorized on that server. The matching public key (`<private-key-path>.pub`) can be added to `~/.ssh/authorized_keys` of a user on the server, or another login method can be provided. Give the public key fingerprint only; never print the private key.
+5. If port 22 is unreachable, check the address, the port and the security group.
 
-## 2. 检查服务器环境
+## 2. Inspect the server
 ```bash
 cat /etc/os-release | head -3
 uname -m
@@ -50,38 +54,38 @@ free -h
 df -h /
 command -v tmux curl ss systemctl
 export PATH="$HOME/.local/bin:$PATH"
-for c in codex claude agy magpie; do printf '%s: ' "$c"; command -v "$c" || echo "未安装"; done
-ss -ltnp | grep -E ':342[5-9]' || echo "3425-3429 无监听"
+for c in codex claude agy magpie; do printf '%s: ' "$c"; command -v "$c" || echo "not installed"; done
+ss -ltnp | grep -E ':342[5-9]' || echo "nothing listening on 3425-3429"
 systemctl --user list-units 'magpie*' --all 2>/dev/null
 ```
-同时检查登录状态（已安装的工具）：
+Also check login state for installed tools:
 ```bash
 codex login status
 claude auth status
 ls -d ~/.gemini/antigravity-cli 2>/dev/null
 ```
-- 已安装且已登录的工具直接复用，不要重复安装或重新登录。
-- 在用户主目录下查找已有的 magpie 配置（如 `~/.config/magpie` 或独立实例目录），避免覆盖已有 key 和设置。
-- 内存约 1 GB 或更少时，提醒用户多个网关和 CLI 同时运行可能内存紧张；确认是否有 swap。
+- Reuse tools that are already installed and logged in; do not reinstall or log in again.
+- Look for existing magpie configuration under the user's home (for example `~/.config/magpie` or separate instance directories) so existing keys and settings are not overwritten.
+- If memory is about 1 GB or less, warn the user that several gateways and CLIs may strain memory; check whether swap exists.
 
-## 3. 安装 CLI
-只安装用户需要且尚未安装的工具，使用官方安装脚本：
+## 3. Install the CLIs
+Install only the tools the user needs that are not installed yet, using the official install scripts:
 
 ```bash
 # Codex
 curl -fsSL https://chatgpt.com/codex/install.sh | sh
 # Claude Code
 curl -fsSL https://claude.ai/install.sh | bash
-# Antigravity CLI（Google 官方，命令为 agy）
+# Antigravity CLI (official Google CLI, command: agy)
 curl -fsSL https://antigravity.google/cli/install.sh | bash
 
 export PATH="$HOME/.local/bin:$PATH"
 codex --version; claude --version; agy --version
 ```
-安装后命令找不到时，检查 `~/.local/bin` 是否在 PATH 中，并把它写入 `~/.bashrc` 或服务文件的 `Environment=PATH=...`。如果安装脚本的用法有变化，以该工具的官方说明为准。
+If a command is not found after installation, check that `~/.local/bin` is on PATH, and add it to `~/.bashrc` or to `Environment=PATH=...` in the service files. If an install script's usage has changed, follow that tool's official instructions.
 
-## 4. 安装 magpie
-按 magpie 官方说明安装终端版（服务器没有桌面）：
+## 4. Install magpie
+Install the terminal build as described by magpie (the server has no desktop):
 ```bash
 curl -fsSL https://usemagpie.ai/install.sh | sh -s -- --tui
 export PATH="$HOME/.local/bin:$PATH"
@@ -89,79 +93,79 @@ magpie --version
 command -v tmux || sudo apt-get install -y tmux
 ```
 
-## 5. 完成登录授权
-无桌面服务器上的登录是交互式的，把登录进程放进 tmux，断开 SSH 后仍能等待授权。授权链接和代码交给账号所有者，由本人完成授权。
+## 5. Complete login authorization
+On a headless server the login flows are interactive. Run them inside tmux so they keep waiting for authorization after SSH disconnects. Give the authorization links and codes to the account owner, who completes the authorization.
 
-### 5.1 Codex（设备码方式，自动完成）
+### 5.1 Codex (device code, completes automatically)
 ```bash
 tmux new-session -d -s login-codex -x 200 -y 50 'codex login --device-auth'
 sleep 5
 tmux capture-pane -p -t login-codex
 ```
-- 输出授权页面 `https://auth.openai.com/codex/device` 和一次性代码。把两者交给账号所有者，让其打开页面、输入代码、登录 ChatGPT 并确认授权。
-- 代码约 15 分钟后过期。告知用户大致过期时间（注明时区）。
-- 授权完成后登录自动完成，不需要回填代码。检查：
+- The output shows the authorization page `https://auth.openai.com/codex/device` and a one-time code. Give both to the account owner, who opens the page, enters the code, logs in to ChatGPT and confirms.
+- The code expires after about 15 minutes. Tell the user the approximate expiry time and its time zone.
+- After authorization the login completes automatically; no code needs to be pasted back. Check:
   ```bash
   codex login status
   ```
-- 代码过期或进程已退出时，重新生成：
+- If the code expired or the process exited, generate a new one:
   ```bash
   tmux kill-session -t login-codex 2>/dev/null
   tmux new-session -d -s login-codex -x 200 -y 50 'codex login --device-auth'
   ```
 
-### 5.2 Claude Code（授权后把代码发回）
+### 5.2 Claude Code (authorization code sent back)
 ```bash
 tmux new-session -d -s login-claude -x 250 -y 50 'claude auth login --claudeai'
 sleep 5
 tmux capture-pane -p -J -t login-claude
 ```
-- 把输出的授权链接交给账号所有者。授权后浏览器显示授权码，由所有者把授权码发回。
-- 把授权码填入等待中的进程（`-l` 按字面发送，避免特殊字符被当成按键名）：
+- Give the authorization link from the output to the account owner. After authorizing, the browser shows a code, which the owner sends back.
+- Paste the code into the waiting process (`-l` sends it literally so special characters are not treated as key names):
   ```bash
-  tmux send-keys -t login-claude -l '<授权码>'
+  tmux send-keys -t login-claude -l '<authorization-code>'
   tmux send-keys -t login-claude Enter
   sleep 5
   tmux capture-pane -p -J -t login-claude
   claude auth status
   ```
 
-### 5.3 Antigravity CLI（Google 授权后把授权码发回）
+### 5.3 Antigravity CLI (Google authorization code sent back)
 ```bash
 tmux new-session -d -s login-agy -x 250 -y 60 'agy'
 sleep 5
 tmux capture-pane -p -J -t login-agy
 ```
-- 如果出现登录方式选择，选择 “Continue with Google”（用方向键和 Enter，例如 `tmux send-keys -t login-agy Enter` 选择默认项，先看输出确认）。
-- 把显示的 Google 授权链接交给账号所有者。授权后浏览器显示授权码，由所有者把授权码发回。
-- 填回 `authorization code...` 输入处：
+- If a login method menu appears, choose "Continue with Google" (arrow keys and Enter, for example `tmux send-keys -t login-agy Enter` for the default item; look at the output first).
+- Give the Google authorization link to the account owner. After authorizing, the browser shows an authorization code, which the owner sends back.
+- Paste it into the `authorization code...` prompt:
   ```bash
-  tmux send-keys -t login-agy -l '<授权码>'
+  tmux send-keys -t login-agy -l '<authorization-code>'
   tmux send-keys -t login-agy Enter
   sleep 5
   tmux capture-pane -p -J -t login-agy
   ```
-- 登录成功后可以退出 `agy`（如 `tmux send-keys -t login-agy C-c`）。
+- After a successful login, `agy` can be exited (for example `tmux send-keys -t login-agy C-c`).
 
-### 5.4 授权注意事项
-- 不要替用户完成授权，也不要索要账号密码。
-- 用户尚未授权时，可以先完成第 6、7 步的网关配置和端口开放；此时模型列表为空是正常的。
-- 用户告知已授权后，再检查登录状态，并按第 8 步验证调用。
-- 登录完成后，重启对应的 magpie 服务，让网关重新读取登录状态：`systemctl --user restart <服务名>`。
+### 5.4 Authorization notes
+- Do not complete authorization on the user's behalf, and do not ask for account passwords.
+- If the user has not authorized yet, you can still finish the gateway configuration and port opening in steps 6 and 7; empty model lists are expected at that point.
+- When the user says authorization is done, check the login state and verify requests as in step 8.
+- After a login completes, restart the corresponding magpie service so the gateway picks up the login: `systemctl --user restart <service-name>`.
 
-## 6. 为每个工具启动独立的 magpie 端口
-每个工具使用一个独立的 magpie 实例：用不同的 `XDG_CONFIG_HOME` 和 `XDG_CACHE_HOME` 隔离配置、key 和缓存，用不同端口对外提供服务，并用 systemd 用户服务常驻。
+## 6. Run a separate magpie port for each tool
+Each tool gets its own magpie instance: separate `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` isolate configuration, keys and cache, each instance serves a different port, and systemd user services keep them running.
 
-| 工具 | 端口 | 实例目录 | systemd 用户服务 | 允许的模型 |
+| Tool | Port | Instance directory | systemd user service | Allowed models |
 |---|---|---|---|---|
 | Codex | 3425 | `~/magpie-codex` | `magpie-codex.service` | `codex/*` |
 | Claude Code | 3426 | `~/magpie-claude` | `magpie-claude.service` | `claude/*` |
 | Antigravity CLI | 3427 | `~/magpie-antigravity` | `magpie-antigravity.service` | `antigravity/*` |
 
-如果服务器上已有默认 magpie（`~/.config/magpie`，监听 3425），先确认它的用途，再决定复用还是改用独立目录，不要直接覆盖。端口被占用时换用空闲端口并在交付中说明。
+If the server already has a default magpie (`~/.config/magpie`, listening on 3425), check what it is used for before reusing it or switching to a separate directory; do not overwrite it. If a port is taken, use a free port and say so in the delivery.
 
-### 6.1 写服务文件
-以 Claude Code 为例，其他工具替换名称和端口：
+### 6.1 Write the service files
+Claude Code is the example; replace the name and port for the other tools:
 ```bash
 mkdir -p ~/.config/systemd/user ~/magpie-claude/config ~/magpie-claude/cache
 cat > ~/.config/systemd/user/magpie-claude.service <<EOF
@@ -184,98 +188,203 @@ Environment="MAGPIE_ADDR=0.0.0.0:3426"
 WantedBy=default.target
 EOF
 ```
-`ExecStart` 中的 magpie 路径以 `command -v magpie` 的结果为准。
+Use the path printed by `command -v magpie` for `ExecStart`.
 
-### 6.2 开启局域网共享并创建访问 key
-对每个实例，在相同的 `XDG_CONFIG_HOME`/`XDG_CACHE_HOME` 下执行配置命令：
+### 6.2 Enable sharing and create access keys
+For each instance, run the configuration commands with that instance's `XDG_CONFIG_HOME`/`XDG_CACHE_HOME`:
 ```bash
 export XDG_CONFIG_HOME="$HOME/magpie-claude/config"
 export XDG_CACHE_HOME="$HOME/magpie-claude/cache"
 
-magpie lan on                                   # 允许其他机器访问，远程请求必须带 gateway key
-magpie gateway-key add "claude-remote-client"   # 输出新 key，妥善保存
-magpie gateway-key list                         # 查看 key 的 ID
-magpie gateway-key models <key的ID> 'claude/*'  # 限制该 key 只能使用本工具的模型
-magpie gateway-key models <key的ID>             # 确认限制已生效
+magpie lan on                                   # other machines can reach it; remote requests must carry a gateway key
+magpie gateway-key add "claude-remote-client"   # prints the new key; keep it safe
+magpie gateway-key list                         # show key IDs
+magpie gateway-key models <key-id> 'claude/*'   # restrict this key to this tool's models
+magpie gateway-key models <key-id>              # confirm the restriction
 ```
-- Codex 实例用 `'codex/*'`，Antigravity 实例用 `'antigravity/*'`。
-- 把 key 保存到权限为 `600` 的文件，例如 `~/magpie-claude/gateway-key`（`chmod 600`），便于交付时读取；不要打印到公开日志。
-- 配置完成后 `unset XDG_CONFIG_HOME XDG_CACHE_HOME`，避免影响后续命令。
+- Use `'codex/*'` for the Codex instance and `'antigravity/*'` for the Antigravity instance.
+- Save each key to a file with permission `600`, for example `~/magpie-claude/gateway-key` (`chmod 600`), so it can be read for delivery; do not print keys to public logs.
+- Afterwards run `unset XDG_CONFIG_HOME XDG_CACHE_HOME` so later commands are not affected.
 
-### 6.3 启动并保持运行
+### 6.3 Start and keep running
 ```bash
 systemctl --user daemon-reload
 systemctl --user enable --now magpie-codex.service magpie-claude.service magpie-antigravity.service
-sudo loginctl enable-linger "$USER"     # 用户退出登录或重启后服务仍运行
+sudo loginctl enable-linger "$USER"     # services keep running after logout and after reboot
 loginctl show-user "$USER" -p Linger
 systemctl --user status magpie-claude.service --no-pager
 ```
-只启用实际部署的服务。修改配置后用 `systemctl --user restart <服务名>` 重启。
+Enable only the services that are actually deployed. Restart with `systemctl --user restart <service-name>` after configuration changes.
 
-## 7. 开放端口
-- 服务器本机防火墙（如启用了 ufw）：
+## 7. Open the ports
+- Server firewall (if ufw is enabled):
   ```bash
   sudo ufw status
   sudo ufw allow 3425/tcp
   sudo ufw allow 3426/tcp
   sudo ufw allow 3427/tcp
   ```
-- 云服务商安全组：需要在云控制台放行对应 TCP 端口。无法操作时，请用户放行。
+- Cloud security group: the corresponding TCP ports must be allowed in the cloud console. If you cannot do this, ask the user to allow them.
 
-## 8. 验证
-服务器上检查监听：
+## 8. Test connectivity to the proxy APIs
+After all configuration is complete, test every deployed proxy API from outside the server (from the machine running this skill, not from the server itself).
+
+On the server, check the listeners:
 ```bash
 ss -ltnp | grep -E ':342[5-9]'
 ```
-应看到每个端口监听在 `0.0.0.0`。
+Each port should listen on `0.0.0.0`.
 
-从服务器外部（执行 skill 的本机）检查每个端口：
+From outside, for each port:
 ```bash
-# 不带 key：应返回 401
-curl -s -o /dev/null -w '%{http_code}\n' http://<服务器IP>:<端口>/v1/models
-# 带对应 key：应返回 200
-curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer <该端口的key>" http://<服务器IP>:<端口>/v1/models
-# 查看模型列表
-curl -s -H "Authorization: Bearer <该端口的key>" http://<服务器IP>:<端口>/v1/models
+# 1. Without a key: expect 401
+curl -s -o /dev/null -w '%{http_code}\n' http://<server-ip>:<port>/v1/models
+
+# 2. With the port's key: expect 200; after login the list shows that tool's models
+curl -s -w '\n%{http_code}\n' -H "Authorization: Bearer <key-for-this-port>" http://<server-ip>:<port>/v1/models
+
+# 3. After login: a minimal generation request should return a model reply
+curl -s http://<server-ip>:<port>/v1/chat/completions \
+  -H "Authorization: Bearer <key-for-this-port>" -H "Content-Type: application/json" \
+  -d '{"model":"<a model from the model list>","messages":[{"role":"user","content":"Reply with OK"}]}'
+
+# 4. With this port's key, request another tool's model (for example codex/... on the Claude port): expect 403
 ```
-- 工具尚未登录时，带 key 返回 200 但模型列表为空是正常的；登录并重启服务后再检查。
-- 登录完成后，发送最小请求确认能得到回复：
-  ```bash
-  curl -s http://<服务器IP>:<端口>/v1/chat/completions \
-    -H "Authorization: Bearer <该端口的key>" -H "Content-Type: application/json" \
-    -d '{"model":"<模型列表中的一个模型>","messages":[{"role":"user","content":"Reply with OK"}]}'
-  ```
-  再用该端口的 key 请求其他工具的模型（如在 Claude 端口请求 `codex/...`），确认被拒绝，说明 key 的模型限制生效。
-- 外部连不上但服务器上已监听时，检查安全组和防火墙；从外部看到 403 时，检查是否执行了 `magpie lan on`。
-- 不要只在服务器本机用 `127.0.0.1` 测试认证：magpie 对来自本机回环地址的请求默认不强制要求 key。
+- If a tool is not logged in yet, a 200 with an empty model list is expected; check again after login and a service restart.
+- Record the result of each check (status codes and model names) for the delivery.
+- If the port listens on the server but is unreachable from outside, check the security group and firewall. A 403 from outside means `magpie lan on` was not applied to that instance.
+- Do not test authentication only on the server with `127.0.0.1`: by default magpie does not require a key for requests from the local loopback address.
 
-## 9. 交付
-用下表向用户报告，并说明每个工具的授权状态：
+## 9. Deliver
+Report to the user with this table, and state the authorization status of each tool:
 
-| 工具 | 地址 | 访问 key | 登录状态 |
-|---|---|---|---|
-| Codex | `http://<服务器IP>:3425` | `<Codex 端口的 key>` | 已登录 / 等待授权 |
-| Claude Code | `http://<服务器IP>:3426` | `<Claude 端口的 key>` | 已登录 / 等待授权 |
-| Antigravity CLI | `http://<服务器IP>:3427` | `<Antigravity 端口的 key>` | 已登录 / 等待授权 |
+| Tool | Address | Access key | Login status | Connectivity test |
+|---|---|---|---|---|
+| Codex | `http://<server-ip>:3425` | `<key for the Codex port>` | logged in / waiting for authorization | 401 without key / 200 with key / model reply |
+| Claude Code | `http://<server-ip>:3426` | `<key for the Claude Code port>` | logged in / waiting for authorization | 401 without key / 200 with key / model reply |
+| Antigravity CLI | `http://<server-ip>:3427` | `<key for the Antigravity port>` | logged in / waiting for authorization | 401 without key / 200 with key / model reply |
 
-同时给出：
-- OpenAI 格式接口：`/v1/chat/completions`、`/v1/responses`（基础地址 `http://<服务器IP>:<端口>/v1`）
-- Anthropic 格式接口：`/v1/messages`
-- 模型列表：`/v1/models`
-- key 放在 `Authorization: Bearer <key>` 或 `x-api-key` 请求头中
-- 尚未完成的授权：授权链接、一次性代码及过期时间；需要用户发回的授权码请其直接回复
-- 风险提示：Antigravity 账号可能被 Google 暂停；内存较小的服务器在高并发时可能不足
+Also provide:
+- OpenAI-format endpoints: `/v1/chat/completions`, `/v1/responses` (base URL `http://<server-ip>:<port>/v1`)
+- Anthropic-format endpoint: `/v1/messages`
+- Gemini-format endpoint: `/v1beta` (used by Antigravity CLI)
+- Model list: `/v1/models`
+- The key goes in the `Authorization: Bearer <key>` or `x-api-key` header
+- Pending authorizations: the authorization link, the one-time code and its expiry; ask the user to reply with any authorization code that must be sent back
+- Reminders from the risk warning: keys grant use of the subscription, and the Antigravity account may be suspended by Google
 
-## 故障排查
-| 现象 | 处理 |
+## 10. Configure the proxy on the user's local machine
+After the proxy APIs are verified, give the user a local configuration plan for the CLIs they want to use with the proxy. Alternatively, ask whether the user authorizes you to configure the proxy into their local Codex, Claude Code or Antigravity CLI.
+
+### 10.1 Ask before changing anything locally
+Ask a clear question, for example:
+
+> The proxy APIs are working. You can configure your local CLIs yourself using the plan below, or I can do it for you. Do you authorize me to change the local configuration of Codex, Claude Code or Antigravity CLI on this computer to use the proxy? If yes, tell me which CLIs.
+
+- Do not modify any local configuration without the user's explicit authorization, and change only the CLIs the user named.
+- If the local machine is not the one you can run commands on, provide the plan and let the user apply it.
+
+### 10.2 Back up before changes
+```bash
+ts=$(date +%Y%m%d-%H%M%S)
+mkdir -p ~/aicli-proxy-backup-$ts
+for f in ~/.codex/config.toml ~/.claude/settings.json ~/.gemini/antigravity-cli/settings.json ~/.zshrc ~/.bashrc; do
+  [ -e "$f" ] && cp -p "$f" ~/aicli-proxy-backup-$ts/ && echo "backed up $f"
+done
+chmod -R go-rwx ~/aicli-proxy-backup-$ts
+```
+Also note any existing `model_provider`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL` or `modelProvider` settings, because the proxy settings override them.
+
+Keep keys out of files that may be committed: prefer environment variables, set file permissions to `600`, and never put keys in a project's `.claude/settings.json`.
+
+### 10.3 Local Codex
+Codex reads custom providers from `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`). Add a provider that points at the Codex proxy port. To avoid changing the default configuration, put it in a profile file `~/.codex/aicli-proxy.config.toml` and start Codex with `codex --profile aicli-proxy`:
+
+```toml
+# ~/.codex/aicli-proxy.config.toml
+model_provider = "aicli-proxy"
+model = "<a codex/... model from the Codex port's /v1/models>"
+
+[model_providers.aicli-proxy]
+name = "aicli-proxy"
+base_url = "http://<server-ip>:3425/v1"
+env_key = "AICLI_PROXY_CODEX_KEY"
+wire_api = "responses"
+```
+
+```bash
+export AICLI_PROXY_CODEX_KEY='<key for the Codex port>'
+codex --profile aicli-proxy
+```
+
+To make the proxy the default, add the same settings to `~/.codex/config.toml` instead. magpie's own example for a Codex on another computer also sets `model_catalog_url = "http://<server-ip>:3425/v1/codex/models"` and `supports_websockets = false`; add them if Codex's model picker should list the proxy's models.
+
+Verify: run `codex exec --profile aicli-proxy "Reply with OK"` and confirm a reply.
+Roll back: delete `~/.codex/aicli-proxy.config.toml`, or restore `~/.codex/config.toml` from the backup, and `unset AICLI_PROXY_CODEX_KEY`.
+
+### 10.4 Local Claude Code
+Claude Code uses a gateway when `ANTHROPIC_BASE_URL` and a gateway credential are set. Use `ANTHROPIC_AUTH_TOKEN`, which is sent as `Authorization: Bearer`. The base URL is the root address without `/v1`.
+
+For one terminal session:
+```bash
+export ANTHROPIC_BASE_URL='http://<server-ip>:3426'
+export ANTHROPIC_AUTH_TOKEN='<key for the Claude Code port>'
+claude
+```
+
+To persist it, add the variables to the `env` block of `~/.claude/settings.json` (merge with existing content, do not replace the file):
+```json
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://<server-ip>:3426",
+    "ANTHROPIC_AUTH_TOKEN": "<key for the Claude Code port>"
+  }
+}
+```
+
+While a gateway credential is active, Claude Code uses it instead of a saved claude.ai login on the local machine. Model names can be the `claude/...` IDs from the port's `/v1/models`, or the bare Claude model names that Claude Code sends by default.
+
+Verify:
+```bash
+curl -sS -w '\n%{http_code}\n' -X POST "$ANTHROPIC_BASE_URL/v1/messages" \
+  -H "Authorization: Bearer $ANTHROPIC_AUTH_TOKEN" -H "anthropic-version: 2023-06-01" -H "content-type: application/json" \
+  -d '{"model":"<a claude/... model>","max_tokens":16,"messages":[{"role":"user","content":"Reply with OK"}]}'
+```
+Then start `claude`, send a message, and check that `/status` shows the proxy address on the `Anthropic base URL` line.
+
+Roll back: `unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN`, remove the two entries from the `env` block (or restore `~/.claude/settings.json` from the backup), and restart `claude`.
+
+### 10.5 Local Antigravity CLI
+Antigravity CLI can use a Gemini API key and a custom Gemini-compatible endpoint, according to its official documentation:
+1. Set `"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json` (keep other keys in the file).
+2. Set the key and the endpoint in the environment. The Gemini base URL is the root address of the Antigravity port, without a path:
+   ```bash
+   export GEMINI_API_KEY='<key for the Antigravity port>'
+   export GOOGLE_GEMINI_BASE_URL='http://<server-ip>:3427'
+   agy --model '<an antigravity/... model from the port's model list>'
+   ```
+Notes:
+- `GEMINI_API_KEY` alone has no effect without `modelProvider: "gemini"`; conversely, `agy` cannot start if `modelProvider` is `gemini` and `GEMINI_API_KEY` is not set.
+- While `modelProvider` is `gemini`, `agy` uses the key instead of the local Google sign-in. magpie's documentation notes that `agy` may fail with an empty model name when a custom model is chosen in settings, and recommends passing `--model`.
+- Prefer setting these only for a single run (as above) instead of writing them to the shell profile.
+
+Verify: send a prompt in `agy` and confirm a reply.
+Roll back: remove `modelProvider` from `~/.gemini/antigravity-cli/settings.json` (or restore the backup), `unset GEMINI_API_KEY GOOGLE_GEMINI_BASE_URL`, and restart `agy` to use the Google sign-in again.
+
+### 10.6 Report the local configuration
+Tell the user which local files or variables were changed (or which ones to change), where the backups are, how each CLI was verified, and how to roll back.
+
+## Troubleshooting
+| Symptom | What to do |
 |---|---|
-| SSH 返回 `Permission denied (publickey)` | 确认私钥权限为 600、用户名正确；仍失败则说明该私钥未被授权，请用户添加公钥或提供其他登录方式，不要尝试其他绕过方式 |
-| 找不到 `codex`、`claude`、`agy`、`magpie` | 检查 `~/.local/bin` 是否在 PATH；重新运行对应官方安装脚本 |
-| Codex 一次性代码过期 | 结束旧的 tmux 会话，重新运行 `codex login --device-auth` 生成新代码 |
-| Claude / Antigravity 授权码无效 | 用 `tmux capture-pane` 查看是否仍在等待输入；链接过期时重新启动登录流程，让用户重新授权 |
-| 外部无法访问端口 | 检查 `ss -ltnp` 是否监听 `0.0.0.0`、服务器防火墙和云安全组 |
-| 外部请求返回 401 | 不带 key 时正常；带 key 仍 401 时检查 key 是否属于该端口的实例、是否被禁用 |
-| 外部请求返回 403 | 该实例未开启共享，执行对应实例目录下的 `magpie lan on` 并重启服务 |
-| 模型列表为空 | 对应 CLI 尚未登录，或登录后未重启 magpie 服务 |
-| 内存不足、进程被杀 | 查看 `free -h` 和 `journalctl --user -u <服务名>`；建议增加 swap 或升级配置，或只部署需要的工具 |
-| 重启或退出登录后服务消失 | 确认 `systemctl --user enable` 和 `loginctl enable-linger` 已生效 |
+| SSH returns `Permission denied (publickey)` | Check that the key permission is 600 and the username is correct; if it still fails, the key is not authorized: ask the user to add the public key or provide another login method, and do not try to bypass authentication |
+| `codex`, `claude`, `agy` or `magpie` not found | Check that `~/.local/bin` is on PATH; rerun the corresponding official install script |
+| Codex one-time code expired | End the old tmux session and run `codex login --device-auth` again to get a new code |
+| Claude / Antigravity authorization code rejected | Use `tmux capture-pane` to see whether the process is still waiting; if the link expired, restart the login flow and have the user authorize again |
+| Port unreachable from outside | Check with `ss -ltnp` that it listens on `0.0.0.0`, and check the server firewall and cloud security group |
+| External request returns 401 | Normal without a key; if it happens with a key, check that the key belongs to that port's instance and is not disabled |
+| External request returns 403 | The instance is not shared, or the key is not allowed to use that model: run `magpie lan on` in that instance's directory and restart, or check `magpie gateway-key models <key-id>` |
+| Model list is empty | The corresponding CLI is not logged in, or the magpie service was not restarted after login |
+| Local CLI fails with 401 or 403 after configuration | Check the base URL and port for that tool, that the key matches the port, and that the model name is allowed for that key |
+| Out of memory, processes killed | Check `free -h` and `journalctl --user -u <service-name>`; suggest adding swap or upgrading, or deploying only the needed tools |
+| Services disappear after reboot or logout | Check that `systemctl --user enable` and `loginctl enable-linger` took effect |
