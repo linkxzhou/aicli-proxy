@@ -1,12 +1,14 @@
 ---
 name: aicli-proxy
-description: Install Codex, Claude Code, Antigravity CLI and magpie on an overseas proxy server, expose each tool's subscription through its own magpie gateway port (by default Codex 3425, Claude Code 3426, Antigravity 3427), generate the login authorization links, verify the proxy APIs from outside, and deliver the IP, ports and access keys together with a plan for pointing the user's local Codex, Claude Code or Antigravity CLI at the proxy. Use this skill when the user wants to proxy Codex, Claude Code, Antigravity or other coding CLIs installed on a remote server, open an IP and port for them, get authorization links, connect local CLIs to such a proxy, or use a skill to proxy directly to another Codex or Claude Code.
+description: Install or reuse coding CLIs on a remote Linux server and expose them through separate authenticated magpie gateways. Supports Codex, Claude Code, Antigravity CLI (agy), Kimi Code CLI, CodeBuddy Code via WorkBuddy, GitHub Copilot CLI, Qoder CLI, and Factory Droid. Use this skill to set up proxy ports and provider authorization, verify proxy APIs, check subscription quota or token usage, or plan local client configuration.
 ---
 
-# aicli-proxy: proxy Codex, Claude Code and Antigravity CLI on a remote server through magpie
+# aicli-proxy: proxy coding CLIs on a remote server through magpie
+
+> [中文译本](SKILL-CN.md) · [快速上手与架构图](README.md)
 
 ## Goal
-On an overseas Linux server, install or reuse Codex, Claude Code and Antigravity CLI, and run one separate [yetone/magpie](https://github.com/yetone/magpie) gateway instance per tool, each on its own port and requiring an access key. Then verify each proxy API from outside the server and deliver each tool's `IP:port`, endpoint paths, access key, any authorization links still waiting for the account owner, and a plan for configuring the user's local CLIs to use the proxy.
+On a remote Linux server, install or reuse the requested coding CLIs and run one separate [yetone/magpie](https://github.com/yetone/magpie) gateway instance per tool, each on its own port and requiring an access key. Then verify each proxy API from outside the server and deliver each tool's `IP:port`, endpoint paths, access key, upstream authorization status, and a plan for configuring the user's local clients to use the proxy.
 
 ## Risk warning: read before use
 Show this warning to the user and get their confirmation before installing anything or opening any port.
@@ -14,20 +16,16 @@ Show this warning to the user and get their confirmation before installing anyth
 - **Public exposure.** The gateways listen on a public IP. Anyone who can reach the port and has a valid key can send requests. Keep gateway-key authentication enabled, open only the ports you need, and restrict source IPs in the firewall or security group when possible.
 - **Quota consumption.** Every request made with a key is served by the logged-in subscription on the server. Anyone who obtains a key can use up that subscription's quota or trigger its rate limits. Give each client its own key, restrict each key to its tool's models, consider usage limits (`magpie gateway-key limit`), and rotate a key (`magpie gateway-key rotate <id>`) if it may have leaked.
 - **Secrets.** SSH private keys, subscription login credentials (for example `~/.codex/auth.json`), gateway keys and authorization codes must not leak. Do not put them in repositories, public documents, chat logs or shell history that others can read. Traffic over plain `http://` is not encrypted; prefer a VPN, an SSH tunnel or HTTPS in front of the gateway when the content is sensitive.
-- **Provider terms and account restrictions.** Use only the account owner's own subscriptions and follow each provider's terms. magpie's documentation notes that Google may suspend an Antigravity account it sees used from another agent, so use an Antigravity account you can afford to lose.
+- **Provider terms and account restrictions.** Use only the account owner's own subscriptions and follow each provider's terms. magpie's documentation warns that Google may suspend Antigravity accounts used from another agent. The community WorkBuddy plugin warns that Tencent may suspend accounts used outside WorkBuddy and reports past suspensions; get explicit acceptance before starting WorkBuddy authorization.
 - **Authorization by the account owner.** Login authorization must be completed by the account owner in their own browser. Never ask for account passwords.
 - **Authorized servers only.** Operate only on servers the user owns or is authorized to manage. Do not try to bypass SSH authentication.
 - **Limited resources.** A server with about 1 GB of memory may run short when several gateways and CLIs run at the same time.
-- **Local configuration changes.** Pointing a local Codex, Claude Code or Antigravity CLI at the proxy changes local configuration files or environment variables and can override existing local settings or logins. Back up existing configuration first, and change local configuration only with the user's authorization.
+- **Local configuration changes.** Pointing a local CLI at the proxy changes local configuration files or environment variables and can override existing local settings or logins. Back up existing configuration first, and change local configuration only with the user's authorization.
 
 ## Prerequisites
-An overseas proxy server + a Claude Code or Codex account, and an Antigravity account.
-
-Specifically:
-1. **Overseas proxy server**: a Linux server located overseas (Ubuntu/Debian recommended) that the user owns or is authorized to manage and that can reach OpenAI, Anthropic and Google services; a public IP and an SSH login method (an SSH private key or an account named by the user).
-2. **A Claude Code or Codex account**: at least one Claude (claude.ai subscription) or ChatGPT (Codex) account to log in to the corresponding CLI. If only one is provided, deploy only that tool and its port.
-3. **An Antigravity account**: a Google account used to log in to Antigravity CLI (`agy`). Skip it if the user does not need Antigravity.
-4. A way to communicate with the account owner: authorization must be completed by the account owner in a browser, and authorization codes must be sent back by the owner.
+1. **Remote proxy server**: a Linux server (Ubuntu/Debian recommended) that the user owns or is authorized to manage, can reach the selected providers, and has an SSH login method.
+2. **Upstream credentials for the selected tools**: the appropriate account or subscription for browser/device authorization, or an upstream API key for Kimi Code. A gateway access key is not an upstream credential. See section 5 for the authorization paths.
+3. A private way to communicate with the account owner for any one-time authorization details.
 
 Before starting, confirm with the user: the server address, the SSH username (if known), the private key path, which tools to deploy, whether the ports need to change, and whether the cloud security group can be opened for those ports. If the server or accounts are missing, say what is missing; do not guess.
 
@@ -51,11 +49,14 @@ cat /etc/os-release | head -3
 uname -m
 nproc
 free -h
+swapon --show
 df -h /
 command -v tmux curl ss systemctl
-export PATH="$HOME/.local/bin:$PATH"
-for c in codex claude agy magpie; do printf '%s: ' "$c"; command -v "$c" || echo "not installed"; done
-ss -ltnp | grep -E ':342[5-9]' || echo "nothing listening on 3425-3429"
+export PATH="$HOME/.local/bin:$HOME/.kimi-code/bin:$HOME/.npm-global/bin:$PATH"
+for c in codex claude agy kimi codebuddy copilot qodercli droid magpie; do
+  printf '%s: ' "$c"; command -v "$c" || echo "not installed"
+done
+ss -ltnp | grep -E ':(342[5-9]|343[0-4])[[:space:]]' || echo "nothing listening on 3425-3434"
 systemctl --user list-units 'magpie*' --all 2>/dev/null
 ```
 Also check login state for installed tools:
@@ -66,7 +67,8 @@ ls -d ~/.gemini/antigravity-cli 2>/dev/null
 ```
 - Reuse tools that are already installed and logged in; do not reinstall or log in again.
 - Look for existing magpie configuration under the user's home (for example `~/.config/magpie` or separate instance directories) so existing keys and settings are not overwritten.
-- If memory is about 1 GB or less, warn the user that several gateways and CLIs may strain memory; check whether swap exists.
+- On hosts with about 1 GB RAM, deploy only the requested instances and monitor available memory and swap. In the reference deployment, adding 2 GB of swap allowed ten instances to run; this is not a sizing guarantee.
+- If the user approves adding swap, check disk space and existing swap first. On a filesystem that supports swap files, create a new file (never overwrite an existing file), set mode `600`, initialize it with `mkswap`, and enable it with `swapon`. Verify with `swapon --show` and `free -h` before configuring persistence. Swap can help avoid out-of-memory kills but does not replace RAM.
 
 ## 3. Install the CLIs
 Install only the tools the user needs that are not installed yet, using the official install scripts:
@@ -76,13 +78,25 @@ Install only the tools the user needs that are not installed yet, using the offi
 curl -fsSL https://chatgpt.com/codex/install.sh | sh
 # Claude Code
 curl -fsSL https://claude.ai/install.sh | bash
-# Antigravity CLI (official Google CLI, command: agy)
+# Antigravity CLI (Google, command: agy)
 curl -fsSL https://antigravity.google/cli/install.sh | bash
 
 export PATH="$HOME/.local/bin:$PATH"
 codex --version; claude --version; agy --version
 ```
-If a command is not found after installation, check that `~/.local/bin` is on PATH, and add it to `~/.bashrc` or to `Environment=PATH=...` in the service files. If an install script's usage has changed, follow that tool's official instructions.
+### Additional CLIs
+
+The versions below are from the reference deployment, not requirements. Reuse a working installation or follow the official instructions for the selected CLI; check Node.js requirements for npm installs.
+
+| CLI | Installation | Command (reference version) |
+|---|---|---|
+| Kimi Code CLI | [Kimi Code installer](https://code.kimi.com/) | `kimi` (2.10.1) |
+| CodeBuddy Code | [CodeBuddy Code installation guide](https://www.codebuddy.ai/) | `codebuddy` (2.191.3) |
+| GitHub Copilot CLI | `npm install -g @github/copilot` | `copilot` (1.0.129) |
+| Qoder CLI | [Qoder CLI installation guide](https://qoder.com/cli) | `qodercli` (1.2.1) |
+| Factory Droid | `curl -fsSL https://app.factory.ai/cli \| sh` | `droid` (1.37.0) |
+
+Check `command -v <cli>` and `<cli> --version`. If needed, add the actual bin directory to the shell, tmux session and any service that invokes the CLI. The reference deployment used `~/.kimi-code/bin` for `kimi` and `~/.npm-global/bin` for the other four; installer defaults may differ.
 
 ## 4. Install magpie
 Install the terminal build as described by magpie (the server has no desktop):
@@ -147,11 +161,22 @@ tmux capture-pane -p -J -t login-agy
   ```
 - After a successful login, `agy` can be exited (for example `tmux send-keys -t login-agy C-c`).
 
-### 5.4 Authorization notes
-- Do not complete authorization on the user's behalf, and do not ask for account passwords.
-- If the user has not authorized yet, you can still finish the gateway configuration and port opening in steps 6 and 7; empty model lists are expected at that point.
-- When the user says authorization is done, check the login state and verify requests as in step 8.
-- After a login completes, restart the corresponding magpie service so the gateway picks up the login: `systemctl --user restart <service-name>`.
+### 5.4 Additional providers and authentication
+
+Use the selected instance's `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` (see section 6) when configuring magpie providers or plugins. Installing a CLI or signing in to it does not by itself establish that magpie can use the credentials. For plugin setup, follow the instructions for the installed magpie version.
+
+| CLI | Upstream authorization for magpie |
+|---|---|
+| Kimi Code CLI | magpie does not use Kimi Code subscription sign-in. Add a Kimi Code upstream API key with `magpie provider add kimi-code "$KIMI_CODE_API_KEY"`. Use `kimi-code-cn` for the China provider. Load the variable privately; do not put a literal key into the command history. |
+| CodeBuddy Code | Use the community plugin `@magpie-community/opencode-workbuddy-auth`: `workbuddy-ai` for international or `workbuddy` for China. Use the WorkBuddy browser login, not the CodeBuddy CLI login. Start only after the account owner explicitly accepts the account suspension risk. |
+| GitHub Copilot CLI | Start the GitHub device flow and have the account owner enter the one-time device code in their browser. |
+| Qoder CLI | Have the account owner complete Qoder device authorization in their browser while the login process is waiting. |
+| Factory Droid | Have the account owner complete Factory device authorization. Generate a new device code if it expires. |
+
+### 5.5 Authorization notes
+- Do not complete authorization on the user's behalf, and do not ask for account passwords. Share live authorization details privately, not in tracked files or shared logs.
+- You can set up the gateways before upstream authorization or API key configuration. A successful authenticated request to `/v1/models` may return an empty list at this stage.
+- After setting the upstream key or completing login, restart only the corresponding magpie service (`systemctl --user restart <service-name>`) and run the upstream checks in section 8.
 
 ## 6. Run a separate magpie port for each tool
 Each tool gets its own magpie instance: separate `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` isolate configuration, keys and cache, each instance serves a different port, and systemd user services keep them running.
@@ -160,9 +185,16 @@ Each tool gets its own magpie instance: separate `XDG_CONFIG_HOME` and `XDG_CACH
 |---|---|---|---|---|
 | Codex | 3425 | `~/magpie-codex` | `magpie-codex.service` | `codex/*` |
 | Claude Code | 3426 | `~/magpie-claude` | `magpie-claude.service` | `claude/*` |
-| Antigravity CLI | 3427 | `~/magpie-antigravity` | `magpie-antigravity.service` | `antigravity/*` |
+| Antigravity CLI (agy) | 3427 | `~/magpie-antigravity` | `magpie-antigravity.service` | `antigravity/*` |
+| Reserved for an existing instance | 3428 | Keep existing | Keep existing | Keep existing |
+| Kimi Code CLI | 3429 | `~/magpie-kimi` | `magpie-kimi.service` | `kimi-code/*` (`kimi-code-cn/*` for China) |
+| CodeBuddy Code (WorkBuddy) | 3430 | `~/magpie-workbuddy` | `magpie-workbuddy.service` | `workbuddy-ai/*` (`workbuddy/*` for China) |
+| Antigravity CLI (agy) | 3431 | `~/magpie-gemini` | `magpie-gemini.service` | Confirm from `/v1/models` |
+| GitHub Copilot CLI | 3432 | `~/magpie-copilot` | `magpie-copilot.service` | Confirm from `/v1/models` |
+| Qoder CLI | 3433 | `~/magpie-qoder` | `magpie-qoder.service` | Confirm from `/v1/models` |
+| Factory Droid | 3434 | `~/magpie-droid` | `magpie-droid.service` | Confirm from `/v1/models` |
 
-If the server already has a default magpie (`~/.config/magpie`, listening on 3425), check what it is used for before reusing it or switching to a separate directory; do not overwrite it. If a port is taken, use a free port and say so in the delivery.
+Keep existing instances on 3425–3428 unchanged when adding the six new gateways. Ports 3427 and 3431 both use the Antigravity CLI (agy) name; distinguish them by port and instance directory. If a port is taken, use a free port and report it. For providers without a listed pattern, confirm the model IDs after upstream authorization and restrict the client key to those models before handing it out.
 
 ### 6.1 Write the service files
 Claude Code is the example; replace the name and port for the other tools:
@@ -202,7 +234,7 @@ magpie gateway-key list                         # show key IDs
 magpie gateway-key models <key-id> 'claude/*'   # restrict this key to this tool's models
 magpie gateway-key models <key-id>              # confirm the restriction
 ```
-- Use `'codex/*'` for the Codex instance and `'antigravity/*'` for the Antigravity instance.
+- Use the matching model pattern from the port table. When the provider prefix is not known yet, keep the key private until you verify and apply its model restrictions.
 - Save each key to a file with permission `600`, for example `~/magpie-claude/gateway-key` (`chmod 600`), so it can be read for delivery; do not print keys to public logs.
 - Afterwards run `unset XDG_CONFIG_HOME XDG_CACHE_HOME` so later commands are not affected.
 
@@ -231,9 +263,9 @@ After all configuration is complete, test every deployed proxy API from outside 
 
 On the server, check the listeners:
 ```bash
-ss -ltnp | grep -E ':342[5-9]'
+ss -ltnp | grep -E ':(342[5-9]|343[0-4])[[:space:]]'
 ```
-Each port should listen on `0.0.0.0`.
+If exposing the gateway directly, confirm it listens on the configured address and port.
 
 From outside, for each port:
 ```bash
@@ -250,19 +282,20 @@ curl -s http://<server-ip>:<port>/v1/chat/completions \
 
 # 4. With this port's key, request another tool's model (for example codex/... on the Claude port): expect 403
 ```
-- If a tool is not logged in yet, a 200 with an empty model list is expected; check again after login and a service restart.
+- A 200 with an empty model list can mean the upstream API key or login is still pending. Check again after configuring the upstream credential and restarting the service. Do not report upstream generation as verified based on the status code alone.
+- In the reference deployment, all six ports on 3429–3434 returned 401 without a gateway key and 200 with the matching key. Upstream credentials were still pending, so this verified gateway connectivity and authentication, not generation.
 - Record the result of each check (status codes and model names) for the delivery.
-- If the port listens on the server but is unreachable from outside, check the security group and firewall. A 403 from outside means `magpie lan on` was not applied to that instance.
+- If the port listens on the server but is unreachable from outside, check the security group and firewall. For a 403, check both LAN sharing and the key's model restrictions.
 - Do not test authentication only on the server with `127.0.0.1`: by default magpie does not require a key for requests from the local loopback address.
 
 ## 9. Deliver
 Report to the user with this table, and state the authorization status of each tool:
 
-| Tool | Address | Access key | Login status | Connectivity test |
+Include one row per deployed port from section 6, using the actual results rather than assuming upstream access:
+
+| Tool | Address | Gateway key (share privately) | Upstream status | Verification |
 |---|---|---|---|---|
-| Codex | `http://<server-ip>:3425` | `<key for the Codex port>` | logged in / waiting for authorization | 401 without key / 200 with key / model reply |
-| Claude Code | `http://<server-ip>:3426` | `<key for the Claude Code port>` | logged in / waiting for authorization | 401 without key / 200 with key / model reply |
-| Antigravity CLI | `http://<server-ip>:3427` | `<key for the Antigravity port>` | logged in / waiting for authorization | 401 without key / 200 with key / model reply |
+| `<tool>` | `http://<server-ip>:<port>` | `<key for this port>` | ready / pending browser authorization / pending upstream API key | `/v1/models` without and with key; model list and generation result if tested |
 
 Also provide:
 - OpenAI-format endpoints: `/v1/chat/completions`, `/v1/responses` (base URL `http://<server-ip>:<port>/v1`)
@@ -371,8 +404,26 @@ Notes:
 Verify: send a prompt in `agy` and confirm a reply.
 Roll back: remove `modelProvider` from `~/.gemini/antigravity-cli/settings.json` (or restore the backup), `unset GEMINI_API_KEY GOOGLE_GEMINI_BASE_URL`, and restart `agy` to use the Google sign-in again.
 
-### 10.6 Report the local configuration
-Tell the user which local files or variables were changed (or which ones to change), where the backups are, how each CLI was verified, and how to roll back.
+### 10.6 Additional gateways and reporting
+For the six additional gateways, start with a compatible API client and the selected port's gateway key. Query `/v1/models` and use a model ID returned by that instance. Check the local CLI's documentation before promising native support for a custom endpoint: installing that CLI on the server does not verify local CLI compatibility.
+
+Tell the user which local files or variables were changed (or which ones to change), where the backups are, how each client was verified, and how to roll back.
+
+## 11. Check subscription quota and usage
+Run these on the server in the target instance's environment. They are read-only and need no gateway key:
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+export XDG_CONFIG_HOME="$HOME/magpie-claude/config" XDG_CACHE_HOME="$HOME/magpie-claude/cache"
+claude auth status                      # login, plan tier, expiry (Claude Code)
+magpie quota refresh claude --json      # live remaining quota per window and reset time
+magpie usage today                      # tokens, calls and estimated cost per model, account and gateway key
+magpie usage 7d
+```
+- Use the provider name from `magpie providers` (for example `claude`, `codex`). Each window reports `used` and `remaining` percent and `resetsAt`. A `holds` entry shows what the gateway itself served in that window.
+- Subscriptions show windows, not a currency balance (for example 5 hours and 7 days for Claude Pro). A balance applies to API-key providers.
+- Costs in `magpie usage` are estimates at list prices, not billing.
+- The gateway's `/v1/magpie/quotas` endpoint returned `403` for a client gateway key restricted to one provider's models. Query quota over SSH instead of from outside.
+- Report the email only to the account owner. Never print gateway keys; redact them from command output.
 
 ## Troubleshooting
 | Symptom | What to do |
